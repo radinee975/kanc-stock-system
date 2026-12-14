@@ -338,19 +338,25 @@ elif menu == "Отчетность":
             
             col_btn1, col_btn2 = st.columns(2)
             
-            # ЭКСПОРТ В EXCEL (ВСЕ 3 ТАБЛИЦЫ)
+            # ЭКСПОРТ В EXCEL (ВСЕ 3 ТАБЛИЦЫ, БЕЗ ТОЧЕК В НАЗВАНИЯХ ЛИСТОВ)
             with col_btn1:
                 output = io.BytesIO()
                 with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                    df_report.to_excel(writer, sheet_name='Таблица stocks (Остатки)', index=False)
+                    df_report.to_excel(writer, sheet_name='Таблица stocks Остатки', index=False)
+                    
                     if not hist.empty:
                         hist_display = hist[['date', 'action', 'item_name', 'qty', 'employee_name', 'employee_position']].copy()
                         hist_display.columns = ["Дата", "Действие", "Товар", "Кол-во", "Сотрудник", "Должность"]
-                        hist_display.to_excel(writer, sheet_name='Таблица history (История)', index=False)
+                        hist_display.to_excel(writer, sheet_name='Таблица history История', index=False)
+                    else:
+                        pd.DataFrame(columns=["Дата", "Действие", "Товар", "Кол-во", "Сотрудник", "Должность"]).to_excel(writer, sheet_name='Таблица history История', index=False)
+                    
                     if not notes.empty:
                         notes_display = notes[['date', 'item_name', 'current_qty', 'min_level']].copy()
                         notes_display.columns = ["Дата", "Товар", "Остаток", "Минимум"]
-                        notes_display.to_excel(writer, sheet_name='Таблица notifications (Уведомления)', index=False)
+                        notes_display.to_excel(writer, sheet_name='Таблица notifications', index=False)
+                    else:
+                        pd.DataFrame(columns=["Дата", "Товар", "Остаток", "Минимум"]).to_excel(writer, sheet_name='Таблица notifications', index=False)
                         
                 st.download_button(
                     label="Скачать полную БД (Excel, 3 листа)",
