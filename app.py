@@ -52,8 +52,9 @@ c = conn.cursor()
 
 c.execute('''CREATE TABLE IF NOT EXISTS stocks 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, current_qty REAL, min_level REAL)''')
+# ДОБАВИЛИ employee_position в историю
 c.execute('''CREATE TABLE IF NOT EXISTS history 
-             (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, action TEXT, item_name TEXT, qty REAL, employee_name TEXT)''')
+             (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, action TEXT, item_name TEXT, qty REAL, employee_name TEXT, employee_position TEXT)''')
 c.execute('''CREATE TABLE IF NOT EXISTS notifications 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item_name TEXT, current_qty REAL, min_level REAL)''')
 conn.commit()
@@ -73,27 +74,23 @@ def generate_pdf(title, df_data, columns_map):
     pdf.add_page()
     pdf.add_font('Roboto', '', 'Roboto-Regular.ttf', uni=True)
     
-    # Заголовок
     pdf.set_font("Roboto", size=16)
     pdf.cell(0, 10, title, ln=1, align='C')
     pdf.set_font("Roboto", size=10)
     pdf.cell(0, 10, f"Дата формирования: {datetime.now().strftime('%d.%m.%Y %H:%M')}", ln=1, align='C')
     pdf.ln(5)
     
-    # Таблица
     pdf.set_font("Roboto", size=9)
     pdf.set_fill_color(200, 220, 255)
     
-    # Заголовки колонок
     for col_name in columns_map.values():
         pdf.cell(190 / len(columns_map), 8, col_name, border=1, fill=True, align='C')
     pdf.ln()
     
-    # Данные
     pdf.set_font("Roboto", size=8)
     for index, row in df_data.iterrows():
         for col_key in columns_map.keys():
-            val = str(row[col_key])[:30] # Ограничение длины
+            val = str(row[col_key])[:30]
             pdf.cell(190 / len(columns_map), 8, val, border=1, align='C')
         pdf.ln()
         
@@ -189,7 +186,7 @@ if menu == "Главное табло":
                     item_name = df[df['id'] == stock_to_delete]['name'].values[0]
                     c.execute("DELETE FROM stocks WHERE id = ?", (stock_to_delete,))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Удаление', ?, 0, '-')", (now, item_name))
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Удаление', ?, 0, '-', '-')", (now, item_name))
                     conn.commit()
                     st.success(f"Товар '{item_name}' удален.")
                     st.rerun()
@@ -208,7 +205,10 @@ elif menu == "Приход и расход":
             st.subheader("Списать (Выдача)")
             selected_out = st.selectbox("Выберите товар", df['id'].tolist(), format_func=lambda x: f"{df[df['id']==x]['name'].values[0]} (остаток: {int(df[df['id']==x]['current_qty'].values[0])})")
             qty_out = st.number_input("Сколько выдано?", min_value=1.0, step=1.0)
+            
+            # ДОБАВИЛИ ДОЛЖНОСТЬ
             employee_name = st.text_input("Кому выдано (ФИО сотрудника)", placeholder="Например: Иванов И.И.")
+            employee_position = st.selectbox("Должность", ["Менеджер", "Бухгалтер", "Программист", "Секретарь", "Директор", "Прочее"])
             
             if st.button("Выдать", type="primary"):
                 curr_qty = df[df['id'] == selected_out]['current_qty'].values[0]
@@ -221,8 +221,8 @@ elif menu == "Приход и расход":
                 else:
                     c.execute("UPDATE stocks SET current_qty = current_qty - ? WHERE id = ?", (qty_out, selected_out))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Расход', ?, ?, ?)", 
-                              (now, item_name, qty_out, employee_name))
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Расход', ?, ?, ?, ?)", 
+                              (now, item_name, qty_out, employee_name, employee_position))
                     
                     new_qty = curr_qty - qty_out
                     min_lvl = df[df['id'] == selected_out]['min_level'].values[0]
@@ -231,7 +231,7 @@ elif menu == "Приход и расход":
                                   (now, item_name, new_qty, min_lvl))
                     
                     conn.commit()
-                    st.success(f"Товар '{item_name}' выдан сотруднику {employee_name}.")
+                    st.success(f"Товар '{item_name}' выдан сотруднику {employee_name} ({employee_position}).")
                     st.rerun()
 
         with col2:
@@ -250,7 +250,7 @@ elif menu == "Приход и расход":
                 item_name = df[df['id'] == selected_in]['name'].values[0]
                 c.execute("UPDATE stocks SET current_qty = current_qty + ? WHERE id = ?", (qty_in, selected_in))
                 now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Приход', ?, ?, '-')", (now, item_name, qty_in))
+                c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Приход', ?, ?, '-', '-')", (now, item_name, qty_in))
                 conn.commit()
                 st.success("Пополнение выполнено.")
                 st.rerun()
@@ -283,7 +283,7 @@ elif menu == "Добавление товара":
                     c.execute("INSERT INTO stocks (name, category, current_qty, min_level) VALUES (?, ?, ?, ?)", 
                               (clean_name, category, current_qty, min_level))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Создание', ?, ?, '-')", (now, clean_name, current_qty))
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Создание', ?, ?, '-', '-')", (now, clean_name, current_qty))
                     conn.commit()
                     st.success("Товар добавлен.")
                     st.rerun()
@@ -328,7 +328,6 @@ elif menu == "Отчетность":
         if report_type == "Отчет о состоянии запасов":
             st.markdown("### Отчет о состоянии запасов")
             
-            # Подготовка данных для вывода
             df_report = df[['name', 'category', 'current_qty', 'min_level']].copy()
             df_report['current_qty'] = df_report['current_qty'].astype(int)
             df_report['min_level'] = df_report['min_level'].astype(int)
@@ -338,7 +337,6 @@ elif menu == "Отчетность":
             
             col_btn1, col_btn2 = st.columns(2)
             
-            # Excel
             with col_btn1:
                 output = io.BytesIO()
                 with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
@@ -351,7 +349,6 @@ elif menu == "Отчетность":
                     use_container_width=True
                 )
             
-            # PDF
             with col_btn2:
                 if st.button("Сформировать PDF", type="primary", use_container_width=True):
                     try:
@@ -381,9 +378,10 @@ elif menu == "Отчетность":
                 mask = (hist['date'].dt.date >= start_date) & (hist['date'].dt.date <= end_date)
                 filtered_hist = hist.loc[mask]
                 
-                df_report = filtered_hist[['date', 'action', 'item_name', 'qty', 'employee_name']].copy()
+                # ДОБАВИЛИ ДОЛЖНОСТЬ В ОТЧЕТ
+                df_report = filtered_hist[['date', 'action', 'item_name', 'qty', 'employee_name', 'employee_position']].copy()
                 df_report['qty'] = df_report['qty'].astype(int)
-                df_report.columns = ["Дата", "Действие", "Товар", "Кол-во", "Получатель"]
+                df_report.columns = ["Дата", "Действие", "Товар", "Кол-во", "Получатель", "Должность"]
                 
                 st.dataframe(df_report, use_container_width=True)
                 
@@ -402,7 +400,8 @@ elif menu == "Отчетность":
                 with col_btn2:
                     if st.button("Сформировать PDF", type="primary", use_container_width=True):
                         try:
-                            columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_name": "Получатель"}
+                            # В PDF колонок много, поэтому шрифт чуть меньше
+                            columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_name": "Получатель", "employee_position": "Должность"}
                             pdf_data = generate_pdf("Отчет за период", df_report, columns_map)
                             st.download_button(
                                 label="Скачать PDF",
@@ -426,9 +425,10 @@ elif menu == "Отчетность":
                 if not hist.empty:
                     item_hist = hist[hist['item_name'] == selected_item]
                     
-                    df_report = item_hist[['date', 'action', 'qty', 'employee_name']].copy()
+                    # ДОБАВИЛИ ДОЛЖНОСТЬ
+                    df_report = item_hist[['date', 'action', 'qty', 'employee_name', 'employee_position']].copy()
                     df_report['qty'] = df_report['qty'].astype(int)
-                    df_report.columns = ["Дата", "Действие", "Кол-во", "Получатель"]
+                    df_report.columns = ["Дата", "Действие", "Кол-во", "Получатель", "Должность"]
                     
                     st.dataframe(df_report, use_container_width=True)
                     
@@ -447,7 +447,7 @@ elif menu == "Отчетность":
                     with col_btn2:
                         if st.button("Сформировать PDF", type="primary", use_container_width=True):
                             try:
-                                columns_map = {"date": "Дата", "action": "Действие", "qty": "Кол-во", "employee_name": "Получатель"}
+                                columns_map = {"date": "Дата", "action": "Действие", "qty": "Кол-во", "employee_name": "Получатель", "employee_position": "Должность"}
                                 pdf_data = generate_pdf(f"Отчет по товару: {selected_item}", df_report, columns_map)
                                 st.download_button(
                                     label="Скачать PDF",
@@ -470,9 +470,10 @@ elif menu == "Отчетность":
                     selected_emp = st.selectbox("Выберите сотрудника", employees)
                     emp_hist = hist[hist['employee_name'] == selected_emp]
                     
-                    df_report = emp_hist[['date', 'action', 'item_name', 'qty']].copy()
+                    # ДОБАВИЛИ ДОЛЖНОСТЬ
+                    df_report = emp_hist[['date', 'action', 'item_name', 'qty', 'employee_position']].copy()
                     df_report['qty'] = df_report['qty'].astype(int)
-                    df_report.columns = ["Дата", "Действие", "Товар", "Кол-во"]
+                    df_report.columns = ["Дата", "Действие", "Товар", "Кол-во", "Должность"]
                     
                     st.dataframe(df_report, use_container_width=True)
                     
@@ -491,7 +492,7 @@ elif menu == "Отчетность":
                     with col_btn2:
                         if st.button("Сформировать PDF", type="primary", use_container_width=True):
                             try:
-                                columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во"}
+                                columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_position": "Должность"}
                                 pdf_data = generate_pdf(f"Отчет по получателю: {selected_emp}", df_report, columns_map)
                                 st.download_button(
                                     label="Скачать PDF",
@@ -514,9 +515,9 @@ elif menu == "Журнал операций":
     st.subheader("История операций")
     hist = get_history()
     if not hist.empty:
-        hist_display = hist[['date', 'action', 'item_name', 'qty', 'employee_name']].copy()
+        hist_display = hist[['date', 'action', 'item_name', 'qty', 'employee_name', 'employee_position']].copy()
         hist_display['qty'] = hist_display['qty'].astype(int)
-        hist_display.columns = ["Дата", "Действие", "Наименование", "Количество", "Получатель"]
+        hist_display.columns = ["Дата", "Действие", "Наименование", "Количество", "Получатель", "Должность"]
         st.dataframe(hist_display, use_container_width=True, hide_index=True)
     else:
         st.info("Операций пока не было.")
