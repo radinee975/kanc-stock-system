@@ -3,6 +3,7 @@ import sqlite3
 import pandas as pd
 from datetime import datetime, timedelta
 import io
+from fpdf import FPDF
 
 # ==========================================
 # 1. НАСТРОЙКА СТРАНИЦЫ И СТИЛИ
@@ -65,6 +66,38 @@ def get_history():
 
 def get_notifications():
     return pd.read_sql("SELECT * FROM notifications ORDER BY id DESC", conn)
+
+# --- ВСПОМОГАТЕЛЬНАЯ ФУНКЦИЯ ДЛЯ ГЕНЕРАЦИИ PDF ---
+def generate_pdf(title, df_data, columns_map):
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.add_font('Roboto', '', 'Roboto-Regular.ttf', uni=True)
+    
+    # Заголовок
+    pdf.set_font("Roboto", size=16)
+    pdf.cell(0, 10, title, ln=1, align='C')
+    pdf.set_font("Roboto", size=10)
+    pdf.cell(0, 10, f"Дата формирования: {datetime.now().strftime('%d.%m.%Y %H:%M')}", ln=1, align='C')
+    pdf.ln(5)
+    
+    # Таблица
+    pdf.set_font("Roboto", size=9)
+    pdf.set_fill_color(200, 220, 255)
+    
+    # Заголовки колонок
+    for col_name in columns_map.values():
+        pdf.cell(190 / len(columns_map), 8, col_name, border=1, fill=True, align='C')
+    pdf.ln()
+    
+    # Данные
+    pdf.set_font("Roboto", size=8)
+    for index, row in df_data.iterrows():
+        for col_key in columns_map.keys():
+            val = str(row[col_key])[:30] # Ограничение длины
+            pdf.cell(190 / len(columns_map), 8, val, border=1, align='C')
+        pdf.ln()
+        
+    return bytes(pdf.output())
 
 # ==========================================
 # 4. ГЛОБАЛЬНЫЕ УВЕДОМЛЕНИЯ
@@ -175,7 +208,6 @@ elif menu == "Приход и расход":
             st.subheader("Списать (Выдача)")
             selected_out = st.selectbox("Выберите товар", df['id'].tolist(), format_func=lambda x: f"{df[df['id']==x]['name'].values[0]} (остаток: {int(df[df['id']==x]['current_qty'].values[0])})")
             qty_out = st.number_input("Сколько выдано?", min_value=1.0, step=1.0)
-            
             employee_name = st.text_input("Кому выдано (ФИО сотрудника)", placeholder="Например: Иванов И.И.")
             
             if st.button("Выдать", type="primary"):
@@ -272,7 +304,7 @@ elif menu == "Уведомления":
         st.dataframe(notes_display, use_container_width=True, hide_index=True)
 
 # ==========================================
-# 10. ОТЧЕТНОСТЬ (4 вида отчетов, как на схеме XOR)
+# 10. ОТЧЕТНОСТЬ (4 типа отчетов с PDF и Excel)
 # ==========================================
 elif menu == "Отчетность":
     st.subheader("Формирование отчетов")
@@ -295,18 +327,45 @@ elif menu == "Отчетность":
         # --- 1. ОТЧЕТ О СОСТОЯНИИ ЗАПАСОВ ---
         if report_type == "Отчет о состоянии запасов":
             st.markdown("### Отчет о состоянии запасов")
-            st.dataframe(df[['name', 'category', 'current_qty', 'min_level']], use_container_width=True)
             
-            output = io.BytesIO()
-            with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                df.to_excel(writer, sheet_name='Остатки', index=False)
+            # Подготовка данных для вывода
+            df_report = df[['name', 'category', 'current_qty', 'min_level']].copy()
+            df_report['current_qty'] = df_report['current_qty'].astype(int)
+            df_report['min_level'] = df_report['min_level'].astype(int)
+            df_report.columns = ["Наименование", "Категория", "Остаток", "Мин. порог"]
             
-            st.download_button(
-                label="Скачать 'Отчет о состоянии запасов' (Excel)",
-                data=output.getvalue(),
-                file_name=f"stock_report_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
-                mime="application/vnd.ms-excel"
-            )
+            st.dataframe(df_report, use_container_width=True)
+            
+            col_btn1, col_btn2 = st.columns(2)
+            
+            # Excel
+            with col_btn1:
+                output = io.BytesIO()
+                with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                    df_report.to_excel(writer, sheet_name='Остатки', index=False)
+                st.download_button(
+                    label="Скачать Excel",
+                    data=output.getvalue(),
+                    file_name=f"stock_report_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
+                    mime="application/vnd.ms-excel",
+                    use_container_width=True
+                )
+            
+            # PDF
+            with col_btn2:
+                if st.button("Сформировать PDF", type="primary", use_container_width=True):
+                    try:
+                        columns_map = {"name": "Наименование", "category": "Категория", "current_qty": "Остаток", "min_level": "Мин. порог"}
+                        pdf_data = generate_pdf("Отчет о состоянии запасов", df_report, columns_map)
+                        st.download_button(
+                            label="Скачать PDF",
+                            data=pdf_data,
+                            file_name=f"stock_report_{datetime.now().strftime('%Y-%m-%d')}.pdf",
+                            mime="application/pdf",
+                            use_container_width=True
+                        )
+                    except Exception as e:
+                        st.error(f"Ошибка: {e}. Проверьте наличие файла Roboto-Regular.ttf")
 
         # --- 2. ОТЧЕТ ЗА ПЕРИОД ---
         elif report_type == "Отчет за период":
@@ -322,18 +381,38 @@ elif menu == "Отчетность":
                 mask = (hist['date'].dt.date >= start_date) & (hist['date'].dt.date <= end_date)
                 filtered_hist = hist.loc[mask]
                 
-                st.dataframe(filtered_hist[['date', 'action', 'item_name', 'qty', 'employee_name']], use_container_width=True)
+                df_report = filtered_hist[['date', 'action', 'item_name', 'qty', 'employee_name']].copy()
+                df_report['qty'] = df_report['qty'].astype(int)
+                df_report.columns = ["Дата", "Действие", "Товар", "Кол-во", "Получатель"]
                 
-                output = io.BytesIO()
-                with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                    filtered_hist.to_excel(writer, sheet_name='Движение за период', index=False)
+                st.dataframe(df_report, use_container_width=True)
                 
-                st.download_button(
-                    label="Скачать 'Отчет за период' (Excel)",
-                    data=output.getvalue(),
-                    file_name=f"period_report_{start_date}_{end_date}.xlsx",
-                    mime="application/vnd.ms-excel"
-                )
+                col_btn1, col_btn2 = st.columns(2)
+                with col_btn1:
+                    output = io.BytesIO()
+                    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                        df_report.to_excel(writer, sheet_name='Период', index=False)
+                    st.download_button(
+                        label="Скачать Excel",
+                        data=output.getvalue(),
+                        file_name=f"period_report_{start_date}_{end_date}.xlsx",
+                        mime="application/vnd.ms-excel",
+                        use_container_width=True
+                    )
+                with col_btn2:
+                    if st.button("Сформировать PDF", type="primary", use_container_width=True):
+                        try:
+                            columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_name": "Получатель"}
+                            pdf_data = generate_pdf("Отчет за период", df_report, columns_map)
+                            st.download_button(
+                                label="Скачать PDF",
+                                data=pdf_data,
+                                file_name=f"period_report_{start_date}_{end_date}.pdf",
+                                mime="application/pdf",
+                                use_container_width=True
+                            )
+                        except Exception as e:
+                            st.error(f"Ошибка: {e}")
             else:
                 st.info("Нет операций за выбранный период.")
 
@@ -346,18 +425,39 @@ elif menu == "Отчетность":
                 
                 if not hist.empty:
                     item_hist = hist[hist['item_name'] == selected_item]
-                    st.dataframe(item_hist[['date', 'action', 'qty', 'employee_name']], use_container_width=True)
                     
-                    output = io.BytesIO()
-                    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                        item_hist.to_excel(writer, sheet_name=f'Движение_{selected_item}', index=False)
+                    df_report = item_hist[['date', 'action', 'qty', 'employee_name']].copy()
+                    df_report['qty'] = df_report['qty'].astype(int)
+                    df_report.columns = ["Дата", "Действие", "Кол-во", "Получатель"]
                     
-                    st.download_button(
-                        label=f"Скачать 'Отчет по товару {selected_item}' (Excel)",
-                        data=output.getvalue(),
-                        file_name=f"item_report_{selected_item}.xlsx",
-                        mime="application/vnd.ms-excel"
-                    )
+                    st.dataframe(df_report, use_container_width=True)
+                    
+                    col_btn1, col_btn2 = st.columns(2)
+                    with col_btn1:
+                        output = io.BytesIO()
+                        with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                            df_report.to_excel(writer, sheet_name='Товар', index=False)
+                        st.download_button(
+                            label="Скачать Excel",
+                            data=output.getvalue(),
+                            file_name=f"item_report_{selected_item}.xlsx",
+                            mime="application/vnd.ms-excel",
+                            use_container_width=True
+                        )
+                    with col_btn2:
+                        if st.button("Сформировать PDF", type="primary", use_container_width=True):
+                            try:
+                                columns_map = {"date": "Дата", "action": "Действие", "qty": "Кол-во", "employee_name": "Получатель"}
+                                pdf_data = generate_pdf(f"Отчет по товару: {selected_item}", df_report, columns_map)
+                                st.download_button(
+                                    label="Скачать PDF",
+                                    data=pdf_data,
+                                    file_name=f"item_report_{selected_item}.pdf",
+                                    mime="application/pdf",
+                                    use_container_width=True
+                                )
+                            except Exception as e:
+                                st.error(f"Ошибка: {e}")
 
         # --- 4. ОТЧЕТ ПО ПОЛУЧАТЕЛЮ ---
         elif report_type == "Отчет по получателю":
@@ -370,18 +470,38 @@ elif menu == "Отчетность":
                     selected_emp = st.selectbox("Выберите сотрудника", employees)
                     emp_hist = hist[hist['employee_name'] == selected_emp]
                     
-                    st.dataframe(emp_hist[['date', 'action', 'item_name', 'qty']], use_container_width=True)
+                    df_report = emp_hist[['date', 'action', 'item_name', 'qty']].copy()
+                    df_report['qty'] = df_report['qty'].astype(int)
+                    df_report.columns = ["Дата", "Действие", "Товар", "Кол-во"]
                     
-                    output = io.BytesIO()
-                    with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                        emp_hist.to_excel(writer, sheet_name='Выдачи_сотрудника', index=False)
+                    st.dataframe(df_report, use_container_width=True)
                     
-                    st.download_button(
-                        label=f"Скачать 'Отчет по получателю {selected_emp}' (Excel)",
-                        data=output.getvalue(),
-                        file_name=f"employee_report_{selected_emp}.xlsx",
-                        mime="application/vnd.ms-excel"
-                    )
+                    col_btn1, col_btn2 = st.columns(2)
+                    with col_btn1:
+                        output = io.BytesIO()
+                        with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+                            df_report.to_excel(writer, sheet_name='Сотрудник', index=False)
+                        st.download_button(
+                            label="Скачать Excel",
+                            data=output.getvalue(),
+                            file_name=f"employee_report_{selected_emp}.xlsx",
+                            mime="application/vnd.ms-excel",
+                            use_container_width=True
+                        )
+                    with col_btn2:
+                        if st.button("Сформировать PDF", type="primary", use_container_width=True):
+                            try:
+                                columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во"}
+                                pdf_data = generate_pdf(f"Отчет по получателю: {selected_emp}", df_report, columns_map)
+                                st.download_button(
+                                    label="Скачать PDF",
+                                    data=pdf_data,
+                                    file_name=f"employee_report_{selected_emp}.pdf",
+                                    mime="application/pdf",
+                                    use_container_width=True
+                                )
+                            except Exception as e:
+                                st.error(f"Ошибка: {e}")
                 else:
                     st.info("Нет данных о выдачах сотрудникам.")
     else:
