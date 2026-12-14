@@ -50,7 +50,7 @@ if st.session_state['role'] is None:
 conn = sqlite3.connect('stocks.db', check_same_thread=False)
 c = conn.cursor()
 
-# Создаем таблицы (добавлена employee_position)
+# Создаем таблицы
 c.execute('''CREATE TABLE IF NOT EXISTS stocks 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, current_qty REAL, min_level REAL)''')
 c.execute('''CREATE TABLE IF NOT EXISTS history 
@@ -186,7 +186,6 @@ if menu == "Главное табло":
                     item_name = df[df['id'] == stock_to_delete]['name'].values[0]
                     c.execute("DELETE FROM stocks WHERE id = ?", (stock_to_delete,))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    # ИСПРАВЛЕННЫЙ SQL-ЗАПРОС
                     c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Удаление', ?, 0, '-', '-')", 
                               (now, item_name))
                     conn.commit()
@@ -311,12 +310,13 @@ elif menu == "Отчетность":
     st.subheader("Формирование отчетов")
     df = get_stocks()
     hist = get_history()
+    notes = get_notifications()
     
     if not df.empty or not hist.empty:
         report_type = st.selectbox(
             "Выберите тип отчета (XOR)",
             [
-                "Отчет о состоянии запасов",
+                "Отчет о состоянии запасов (с выгрузкой БД)",
                 "Отчет за период",
                 "Отчет по товару",
                 "Отчет по получателю"
@@ -325,9 +325,9 @@ elif menu == "Отчетность":
         
         st.divider()
         
-        # --- 1. ОТЧЕТ О СОСТОЯНИИ ЗАПАСОВ ---
-        if report_type == "Отчет о состоянии запасов":
-            st.markdown("### Отчет о состоянии запасов")
+        # --- 1. ПОЛНЫЙ ОТЧЕТ (ВСЕ ТАБЛИЦЫ БД) ---
+        if "Отчет о состоянии запасов" in report_type:
+            st.markdown("### Отчет о состоянии запасов и структура БД")
             
             df_report = df[['name', 'category', 'current_qty', 'min_level']].copy()
             df_report['current_qty'] = df_report['current_qty'].astype(int)
@@ -338,20 +338,31 @@ elif menu == "Отчетность":
             
             col_btn1, col_btn2 = st.columns(2)
             
+            # ЭКСПОРТ В EXCEL (ВСЕ 3 ТАБЛИЦЫ)
             with col_btn1:
                 output = io.BytesIO()
                 with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
-                    df_report.to_excel(writer, sheet_name='Остатки', index=False)
+                    df_report.to_excel(writer, sheet_name='Таблица stocks (Остатки)', index=False)
+                    if not hist.empty:
+                        hist_display = hist[['date', 'action', 'item_name', 'qty', 'employee_name', 'employee_position']].copy()
+                        hist_display.columns = ["Дата", "Действие", "Товар", "Кол-во", "Сотрудник", "Должность"]
+                        hist_display.to_excel(writer, sheet_name='Таблица history (История)', index=False)
+                    if not notes.empty:
+                        notes_display = notes[['date', 'item_name', 'current_qty', 'min_level']].copy()
+                        notes_display.columns = ["Дата", "Товар", "Остаток", "Минимум"]
+                        notes_display.to_excel(writer, sheet_name='Таблица notifications (Уведомления)', index=False)
+                        
                 st.download_button(
-                    label="Скачать Excel",
+                    label="Скачать полную БД (Excel, 3 листа)",
                     data=output.getvalue(),
-                    file_name=f"stock_report_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
+                    file_name=f"full_database_{datetime.now().strftime('%Y-%m-%d')}.xlsx",
                     mime="application/vnd.ms-excel",
                     use_container_width=True
                 )
             
+            # ЭКСПОРТ В PDF (ТОЛЬКО ОСТАТКИ)
             with col_btn2:
-                if st.button("Сформировать PDF", type="primary", use_container_width=True):
+                if st.button("Сформировать PDF (краткий отчет)", type="primary", use_container_width=True):
                     try:
                         columns_map = {"name": "Наименование", "category": "Категория", "current_qty": "Остаток", "min_level": "Мин. порог"}
                         pdf_data = generate_pdf("Отчет о состоянии запасов", df_report, columns_map)
@@ -363,7 +374,7 @@ elif menu == "Отчетность":
                             use_container_width=True
                         )
                     except Exception as e:
-                        st.error(f"Ошибка: {e}. Проверьте наличие файла Roboto-Regular.ttf")
+                        st.error(f"Ошибка: {e}")
 
         # --- 2. ОТЧЕТ ЗА ПЕРИОД ---
         elif report_type == "Отчет за период":
