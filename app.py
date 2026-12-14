@@ -50,7 +50,6 @@ if st.session_state['role'] is None:
 conn = sqlite3.connect('stocks.db', check_same_thread=False)
 c = conn.cursor()
 
-# Создаем таблицы
 c.execute('''CREATE TABLE IF NOT EXISTS stocks 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, current_qty REAL, min_level REAL)''')
 c.execute('''CREATE TABLE IF NOT EXISTS history 
@@ -68,8 +67,8 @@ def get_history():
 def get_notifications():
     return pd.read_sql("SELECT * FROM notifications ORDER BY id DESC", conn)
 
-# --- ВСПОМОГАТЕЛЬНАЯ ФУНКЦИЯ ДЛЯ ГЕНЕРАЦИИ PDF ---
-def generate_pdf(title, df_data, columns_map):
+# --- ИСПРАВЛЕННАЯ ФУНКЦИЯ ДЛЯ ГЕНЕРАЦИИ PDF ---
+def generate_pdf(title, df_data):
     pdf = FPDF()
     pdf.add_page()
     pdf.add_font('Roboto', '', 'Roboto-Regular.ttf', uni=True)
@@ -83,15 +82,17 @@ def generate_pdf(title, df_data, columns_map):
     pdf.set_font("Roboto", size=9)
     pdf.set_fill_color(200, 220, 255)
     
-    for col_name in columns_map.values():
-        pdf.cell(190 / len(columns_map), 8, col_name, border=1, fill=True, align='C')
+    # Берем названия колонок прямо из таблицы (они уже на русском)
+    cols = df_data.columns.tolist()
+    for col in cols:
+        pdf.cell(190 / len(cols), 8, str(col), border=1, fill=True, align='C')
     pdf.ln()
     
     pdf.set_font("Roboto", size=8)
     for index, row in df_data.iterrows():
-        for col_key in columns_map.keys():
-            val = str(row[col_key])[:30]
-            pdf.cell(190 / len(columns_map), 8, val, border=1, align='C')
+        for col in cols:
+            val = str(row[col])[:30]
+            pdf.cell(190 / len(cols), 8, val, border=1, align='C')
         pdf.ln()
         
     return bytes(pdf.output())
@@ -338,7 +339,6 @@ elif menu == "Отчетность":
             
             col_btn1, col_btn2 = st.columns(2)
             
-            # ЭКСПОРТ В EXCEL (ВСЕ 3 ТАБЛИЦЫ, БЕЗ ТОЧЕК В НАЗВАНИЯХ ЛИСТОВ)
             with col_btn1:
                 output = io.BytesIO()
                 with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
@@ -366,12 +366,10 @@ elif menu == "Отчетность":
                     use_container_width=True
                 )
             
-            # ЭКСПОРТ В PDF (ТОЛЬКО ОСТАТКИ)
             with col_btn2:
                 if st.button("Сформировать PDF (краткий отчет)", type="primary", use_container_width=True):
                     try:
-                        columns_map = {"name": "Наименование", "category": "Категория", "current_qty": "Остаток", "min_level": "Мин. порог"}
-                        pdf_data = generate_pdf("Отчет о состоянии запасов", df_report, columns_map)
+                        pdf_data = generate_pdf("Отчет о состоянии запасов", df_report)
                         st.download_button(
                             label="Скачать PDF",
                             data=pdf_data,
@@ -417,8 +415,7 @@ elif menu == "Отчетность":
                 with col_btn2:
                     if st.button("Сформировать PDF", type="primary", use_container_width=True):
                         try:
-                            columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_name": "Получатель", "employee_position": "Должность"}
-                            pdf_data = generate_pdf("Отчет за период", df_report, columns_map)
+                            pdf_data = generate_pdf("Отчет за период", df_report)
                             st.download_button(
                                 label="Скачать PDF",
                                 data=pdf_data,
@@ -462,8 +459,7 @@ elif menu == "Отчетность":
                     with col_btn2:
                         if st.button("Сформировать PDF", type="primary", use_container_width=True):
                             try:
-                                columns_map = {"date": "Дата", "action": "Действие", "qty": "Кол-во", "employee_name": "Получатель", "employee_position": "Должность"}
-                                pdf_data = generate_pdf(f"Отчет по товару: {selected_item}", df_report, columns_map)
+                                pdf_data = generate_pdf(f"Отчет по товару: {selected_item}", df_report)
                                 st.download_button(
                                     label="Скачать PDF",
                                     data=pdf_data,
@@ -506,8 +502,7 @@ elif menu == "Отчетность":
                     with col_btn2:
                         if st.button("Сформировать PDF", type="primary", use_container_width=True):
                             try:
-                                columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_position": "Должность"}
-                                pdf_data = generate_pdf(f"Отчет по получателю: {selected_emp}", df_report, columns_map)
+                                pdf_data = generate_pdf(f"Отчет по получателю: {selected_emp}", df_report)
                                 st.download_button(
                                     label="Скачать PDF",
                                     data=pdf_data,
