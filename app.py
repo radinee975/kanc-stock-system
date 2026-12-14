@@ -50,11 +50,11 @@ if st.session_state['role'] is None:
 conn = sqlite3.connect('stocks.db', check_same_thread=False)
 c = conn.cursor()
 
-# Убрали expiry_date, так как для канцтоваров он не нужен
+# Создаем таблицы (в history добавили employee_name)
 c.execute('''CREATE TABLE IF NOT EXISTS stocks 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, current_qty REAL, min_level REAL)''')
 c.execute('''CREATE TABLE IF NOT EXISTS history 
-             (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, action TEXT, item_name TEXT, qty REAL)''')
+             (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, action TEXT, item_name TEXT, qty REAL, employee_name TEXT)''')
 c.execute('''CREATE TABLE IF NOT EXISTS notifications 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, item_name TEXT, current_qty REAL, min_level REAL)''')
 conn.commit()
@@ -129,7 +129,6 @@ if menu == "Главное табло":
         df_display['min_level'] = df_display['min_level'].astype(int)
         df_display.columns = ["Наименование", "Категория", "Остаток", "Мин. порог"]
         
-        # Подсветка только по остаткам (без сроков годности)
         def highlight_status(s):
             if s['Остаток'] <= s['Мин. порог']:
                 return ['background-color: #ff4b4b; color: white; font-weight: bold'] * len(s)
@@ -159,7 +158,7 @@ if menu == "Главное табло":
                     item_name = df[df['id'] == stock_to_delete]['name'].values[0]
                     c.execute("DELETE FROM stocks WHERE id = ?", (stock_to_delete,))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty) VALUES (?, 'Удаление', ?, 0)", (now, item_name))
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Удаление', ?, 0, '-')", (now, item_name))
                     conn.commit()
                     st.success(f"Товар '{item_name}' удален.")
                     st.rerun()
@@ -175,20 +174,31 @@ elif menu == "Приход и расход":
         col1, col2 = st.columns(2)
         
         with col1:
-            st.subheader("Списать (Расход)")
+            st.subheader("Списать (Выдача)")
             selected_out = st.selectbox("Выберите товар", df['id'].tolist(), format_func=lambda x: f"{df[df['id']==x]['name'].values[0]} (остаток: {int(df[df['id']==x]['current_qty'].values[0])})")
-            qty_out = st.number_input("Сколько израсходовано?", min_value=1.0, step=1.0)
-            if st.button("Списать", type="primary"):
+            qty_out = st.number_input("Сколько выдано?", min_value=1.0, step=1.0)
+            
+            # НОВОЕ ПОЛЕ: Кому выдали
+            employee_name = st.text_input("Кому выдано (ФИО сотрудника)", placeholder="Например: Иванов И.И.")
+            
+            if st.button("Выдать", type="primary"):
                 curr_qty = df[df['id'] == selected_out]['current_qty'].values[0]
                 item_name = df[df['id'] == selected_out]['name'].values[0]
                 
-                if qty_out > curr_qty:
-                    st.error("Недостаточно товара!")
+                if not employee_name:
+                    st.error("Укажите, кому выдается товар!")
+                elif qty_out > curr_qty:
+                    st.error("Недостаточно товара на складе!")
                 else:
+                    # Обновляем остаток
                     c.execute("UPDATE stocks SET current_qty = current_qty - ? WHERE id = ?", (qty_out, selected_out))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty) VALUES (?, 'Расход', ?, ?)", (now, item_name, qty_out))
                     
+                    # Пишем в историю с указанием сотрудника
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Расход', ?, ?, ?)", 
+                              (now, item_name, qty_out, employee_name))
+                    
+                    # Проверка на уведомление
                     new_qty = curr_qty - qty_out
                     min_lvl = df[df['id'] == selected_out]['min_level'].values[0]
                     if new_qty <= min_lvl:
@@ -196,7 +206,7 @@ elif menu == "Приход и расход":
                                   (now, item_name, new_qty, min_lvl))
                     
                     conn.commit()
-                    st.success("Списание выполнено.")
+                    st.success(f"Товар '{item_name}' выдан сотруднику {employee_name}.")
                     st.rerun()
 
         with col2:
@@ -215,7 +225,7 @@ elif menu == "Приход и расход":
                 item_name = df[df['id'] == selected_in]['name'].values[0]
                 c.execute("UPDATE stocks SET current_qty = current_qty + ? WHERE id = ?", (qty_in, selected_in))
                 now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                c.execute("INSERT INTO history (date, action, item_name, qty) VALUES (?, 'Приход', ?, ?)", (now, item_name, qty_in))
+                c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Приход', ?, ?, '-')", (now, item_name, qty_in))
                 conn.commit()
                 st.success("Пополнение выполнено.")
                 st.rerun()
@@ -248,7 +258,7 @@ elif menu == "Добавление товара":
                     c.execute("INSERT INTO stocks (name, category, current_qty, min_level) VALUES (?, ?, ?, ?)", 
                               (clean_name, category, current_qty, min_level))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty) VALUES (?, 'Создание', ?, ?)", (now, clean_name, current_qty))
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name) VALUES (?, 'Создание', ?, ?, '-')", (now, clean_name, current_qty))
                     conn.commit()
                     st.success("Товар добавлен.")
                     st.rerun()
@@ -281,7 +291,7 @@ elif menu == "Отчетность":
         # --- ЭКСПОРТ В EXCEL ---
         with col1:
             st.markdown("### Экспорт в Excel")
-            st.write("Полная выгрузка всех таблиц базы данных (Остатки, Уведомления, История).")
+            st.write("Выгрузка данных по остаткам, уведомлениям и истории операций.")
             
             output = io.BytesIO()
             with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
@@ -289,7 +299,7 @@ elif menu == "Отчетность":
                 if not get_notifications().empty:
                     get_notifications().to_excel(writer, sheet_name='Уведомления', index=False)
                 if not get_history().empty:
-                    get_history().to_excel(writer, sheet_name='История', index=False)
+                    get_history().to_excel(writer, sheet_name='История операций', index=False)
             
             processed_data = output.getvalue()
             st.download_button(
@@ -361,15 +371,15 @@ elif menu == "Отчетность":
         st.info("Нет данных для отчета.")
 
 # ==========================================
-# 11. ЖУРНАЛ ОПЕРАЦИЙ
+# 11. ЖУРНАЛ ОПЕРАЦИЙ (Теперь с колонкой "Получатель")
 # ==========================================
 elif menu == "Журнал операций":
     st.subheader("История операций")
     hist = get_history()
     if not hist.empty:
-        hist_display = hist[['date', 'action', 'item_name', 'qty']].copy()
+        hist_display = hist[['date', 'action', 'item_name', 'qty', 'employee_name']].copy()
         hist_display['qty'] = hist_display['qty'].astype(int)
-        hist_display.columns = ["Дата", "Действие", "Наименование", "Количество"]
+        hist_display.columns = ["Дата", "Действие", "Наименование", "Количество", "Получатель"]
         st.dataframe(hist_display, use_container_width=True, hide_index=True)
     else:
         st.info("Операций пока не было.")
