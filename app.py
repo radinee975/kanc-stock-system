@@ -50,9 +50,9 @@ if st.session_state['role'] is None:
 conn = sqlite3.connect('stocks.db', check_same_thread=False)
 c = conn.cursor()
 
+# Создаем таблицы (добавлена employee_position)
 c.execute('''CREATE TABLE IF NOT EXISTS stocks 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, current_qty REAL, min_level REAL)''')
-# ДОБАВИЛИ employee_position в историю
 c.execute('''CREATE TABLE IF NOT EXISTS history 
              (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, action TEXT, item_name TEXT, qty REAL, employee_name TEXT, employee_position TEXT)''')
 c.execute('''CREATE TABLE IF NOT EXISTS notifications 
@@ -186,7 +186,9 @@ if menu == "Главное табло":
                     item_name = df[df['id'] == stock_to_delete]['name'].values[0]
                     c.execute("DELETE FROM stocks WHERE id = ?", (stock_to_delete,))
                     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Удаление', ?, 0, '-', '-')", (now, item_name))
+                    # ИСПРАВЛЕННЫЙ SQL-ЗАПРОС
+                    c.execute("INSERT INTO history (date, action, item_name, qty, employee_name, employee_position) VALUES (?, 'Удаление', ?, 0, '-', '-')", 
+                              (now, item_name))
                     conn.commit()
                     st.success(f"Товар '{item_name}' удален.")
                     st.rerun()
@@ -206,7 +208,6 @@ elif menu == "Приход и расход":
             selected_out = st.selectbox("Выберите товар", df['id'].tolist(), format_func=lambda x: f"{df[df['id']==x]['name'].values[0]} (остаток: {int(df[df['id']==x]['current_qty'].values[0])})")
             qty_out = st.number_input("Сколько выдано?", min_value=1.0, step=1.0)
             
-            # ДОБАВИЛИ ДОЛЖНОСТЬ
             employee_name = st.text_input("Кому выдано (ФИО сотрудника)", placeholder="Например: Иванов И.И.")
             employee_position = st.selectbox("Должность", ["Менеджер", "Бухгалтер", "Программист", "Секретарь", "Директор", "Прочее"])
             
@@ -378,7 +379,6 @@ elif menu == "Отчетность":
                 mask = (hist['date'].dt.date >= start_date) & (hist['date'].dt.date <= end_date)
                 filtered_hist = hist.loc[mask]
                 
-                # ДОБАВИЛИ ДОЛЖНОСТЬ В ОТЧЕТ
                 df_report = filtered_hist[['date', 'action', 'item_name', 'qty', 'employee_name', 'employee_position']].copy()
                 df_report['qty'] = df_report['qty'].astype(int)
                 df_report.columns = ["Дата", "Действие", "Товар", "Кол-во", "Получатель", "Должность"]
@@ -400,7 +400,6 @@ elif menu == "Отчетность":
                 with col_btn2:
                     if st.button("Сформировать PDF", type="primary", use_container_width=True):
                         try:
-                            # В PDF колонок много, поэтому шрифт чуть меньше
                             columns_map = {"date": "Дата", "action": "Действие", "item_name": "Товар", "qty": "Кол-во", "employee_name": "Получатель", "employee_position": "Должность"}
                             pdf_data = generate_pdf("Отчет за период", df_report, columns_map)
                             st.download_button(
@@ -425,7 +424,6 @@ elif menu == "Отчетность":
                 if not hist.empty:
                     item_hist = hist[hist['item_name'] == selected_item]
                     
-                    # ДОБАВИЛИ ДОЛЖНОСТЬ
                     df_report = item_hist[['date', 'action', 'qty', 'employee_name', 'employee_position']].copy()
                     df_report['qty'] = df_report['qty'].astype(int)
                     df_report.columns = ["Дата", "Действие", "Кол-во", "Получатель", "Должность"]
@@ -470,7 +468,6 @@ elif menu == "Отчетность":
                     selected_emp = st.selectbox("Выберите сотрудника", employees)
                     emp_hist = hist[hist['employee_name'] == selected_emp]
                     
-                    # ДОБАВИЛИ ДОЛЖНОСТЬ
                     df_report = emp_hist[['date', 'action', 'item_name', 'qty', 'employee_position']].copy()
                     df_report['qty'] = df_report['qty'].astype(int)
                     df_report.columns = ["Дата", "Действие", "Товар", "Кол-во", "Должность"]
